@@ -1,4 +1,7 @@
+using CampusEvents.Data;
+using CampusEvents.Models;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace CampusEvents.Controllers;
@@ -6,20 +9,31 @@ namespace CampusEvents.Controllers;
 public class EventsController : Controller
 {
     private readonly ILogger<EventsController> _logger;
+    private readonly ApplicationDbContext _context;
 
-    public EventsController(ILogger<EventsController> logger)
+    public EventsController(
+        ILogger<EventsController> logger,
+        ApplicationDbContext context)
     {
         _logger = logger;
+        _context = context;
     }
 
-  public IActionResult Index()
-{
-    _logger.LogInformation("Handling request for the CEMS Events page.");
+    public async Task<IActionResult> Index()
+    {
+        _logger.LogInformation("Loading Published upcoming CEMS events.");
 
- var featuredEventTitle = "Library Research Night";
+        var now = DateTime.Now;
 
-    return View(model: featuredEventTitle);
+        var events = await _context.Events
+            .AsNoTracking()
+            .Include(eventItem => eventItem.Category)
+            .Where(eventItem =>
+                eventItem.Status == EventStatus.Published &&
+                eventItem.StartDateTime > now)
+            .OrderBy(eventItem => eventItem.StartDateTime)
+            .ToListAsync();
+
+        return View(events);
+    }
 }
-
-}
-
