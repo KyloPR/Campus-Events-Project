@@ -47,6 +47,8 @@ public static class DbInitializer
         var draftStart = DateTime.Today.AddDays(7).AddHours(15);
         var cancelledStart = DateTime.Today.AddDays(9).AddHours(20);
         var pastStart = DateTime.Today.AddDays(-10).AddHours(13);
+        var workshopStart = DateTime.Today.AddDays(6).AddHours(16);
+
 
         var events = new[]
         {
@@ -114,7 +116,20 @@ public static class DbInitializer
                 CreatedAt = createdAt,
                 CategoryId = career.Id,
                 OrganizerId = organizer.Id
-            }
+            },
+            new Event
+            {
+		Title = "Study Skills Workshop",
+		Description = "A practical session on planning, note-taking, and exam preparation.",
+		Location = "Learning Commons, Room 110",
+		StartDateTime = workshopStart,
+		EndDateTime = workshopStart.AddHours(1),
+		Capacity = 40,
+		Status = EventStatus.Published,
+		CreatedAt = createdAt,
+		CategoryId = academic.Id,
+		OrganizerId = organizer.Id
+    }
         };
 
         context.Events.AddRange(events);

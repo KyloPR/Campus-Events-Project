@@ -12,7 +12,13 @@
     @foreach (var eventItem in Model)
     {
         <article>
-            <h3>@eventItem.Title</h3>
+            <h3>
+                <a asp-controller="Events"
+                   asp-action="Details"
+                   asp-route-id="@eventItem.Id">
+                    @eventItem.Title
+                </a>
+            </h3>
 
             <p><strong>Category:</strong> @eventItem.Category.Name</p>
             <p><strong>Location:</strong> @eventItem.Location</p>

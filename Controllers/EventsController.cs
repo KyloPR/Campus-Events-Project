@@ -1,5 +1,6 @@
 using CampusEvents.Data;
 using CampusEvents.Models;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -35,5 +36,24 @@ public class EventsController : Controller
             .ToListAsync();
 
         return View(events);
+    }
+
+    public async Task<IActionResult> Details(int id)
+    {
+        var eventItem = await _context.Events
+            .AsNoTracking()
+            .Include(item => item.Category)
+            .Include(item => item.Organizer)
+            .SingleOrDefaultAsync(item =>
+                item.Id == id &&
+                item.Status == EventStatus.Published);
+
+        if (eventItem is null)
+        {
+            Response.StatusCode = StatusCodes.Status404NotFound;
+            return View("EventNotFound");
+        }
+
+        return View(eventItem);
     }
 }
