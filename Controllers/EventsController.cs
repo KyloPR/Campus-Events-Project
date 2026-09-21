@@ -26,30 +26,38 @@ public class EventsController : Controller
 
         var now = DateTime.Now;
 
-        var events = await _context.Events
+        var query = _context.Events
             .AsNoTracking()
             .Include(eventItem => eventItem.Category)
             .Where(eventItem =>
                 eventItem.Status == EventStatus.Published &&
                 eventItem.StartDateTime > now)
             .OrderBy(eventItem => eventItem.StartDateTime)
-            .ToListAsync();
+            .ThenBy(eventItem => eventItem.Title);
+
+            var sql = query.ToQueryString();
+ 
+            var events = await query.ToListAsync();
 
         return View(events);
     }
 
     public async Task<IActionResult> Details(int id)
     {
-        var eventItem = await _context.Events
+        var query = _context.Events
             .AsNoTracking()
             .Include(item => item.Category)
             .Include(item => item.Organizer)
-            .SingleOrDefaultAsync(item =>
+            .Where(item =>
                 item.Id == id &&
                 item.Status == EventStatus.Published);
+                
+                var sql = query.ToQueryString();
+                
+                var eventItem = await query.SingleOrDefaultAsync();
 
         if (eventItem is null)
-        {
+        { 
             Response.StatusCode = StatusCodes.Status404NotFound;
             return View("EventNotFound");
         }
