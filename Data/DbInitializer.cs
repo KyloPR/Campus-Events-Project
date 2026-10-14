@@ -17,6 +17,8 @@ public static class DbInitializer
         var organizer = new ApplicationUser
         {
             Id = OrganizerId,
+            UserName = "campus.events.office@campus.edu",
+            Email = "campus.events.office@campus.edu",
             DisplayName = "Campus Events Office"
         };
 

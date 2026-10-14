@@ -158,3 +158,40 @@ body {
   outline: 3px solid #125a9c;
   outline-offset: 2px;
 }
+
+.auth-nav {
+  align-items: center;
+}
+
+.auth-logout-form {
+  display: inline;
+}
+
+.auth-panel {
+  max-width: 30rem;
+  margin: 2rem auto;
+  padding: 2rem;
+  background: #fff;
+  border: 1px solid #dfe3e8;
+  border-radius: 0.75rem;
+  box-shadow: 0 0.5rem 1rem rgba(15, 23, 42, 0.06);
+}
+
+.page-title {
+  margin-bottom: 1.5rem;
+  font-size: 2rem;
+  font-weight: 700;
+}
+
+.auth-form {
+  margin-top: 1rem;
+}
+
+.validation-summary {
+  margin-bottom: 1rem;
+}
+
+.nav-user .nav-link {
+  color: #1f2937 !important;
+  font-weight: 600;
+}
