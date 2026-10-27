@@ -1,4 +1,6 @@
 using CampusEvents.Models;
+using CampusEvents.Security;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace CampusEvents.Data;
@@ -6,6 +8,59 @@ namespace CampusEvents.Data;
 public static class DbInitializer
 {
     private const string OrganizerId = "seed-organizer-001";
+
+    public static async Task SeedOrganizerAccountAsync(
+        UserManager<ApplicationUser> userManager,
+        RoleManager<IdentityRole> roleManager,
+        IConfiguration configuration)
+    {
+        var email = configuration["Organizer:Email"];
+        var password = configuration["Organizer:Password"];
+
+        if (string.IsNullOrWhiteSpace(email) && string.IsNullOrWhiteSpace(password))
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
+        {
+            throw new InvalidOperationException(
+                "Both Organizer:Email and Organizer:Password must be configured to seed an organizer account.");
+        }
+
+        email = email.Trim();
+
+        if (!await roleManager.RoleExistsAsync(RoleNames.Organizer))
+        {
+            var roleResult = await roleManager.CreateAsync(new IdentityRole(RoleNames.Organizer));
+            EnsureSucceeded(roleResult, "create the Organizer role");
+        }
+
+        var user = await userManager.FindByEmailAsync(email);
+        if (user is null)
+        {
+            user = new ApplicationUser
+            {
+                UserName = email,
+                Email = email,
+                DisplayName = "Campus Events Organizer"
+            };
+
+            var createResult = await userManager.CreateAsync(user, password);
+            EnsureSucceeded(createResult, "create the configured organizer account");
+        }
+        else if (!await userManager.HasPasswordAsync(user))
+        {
+            var passwordResult = await userManager.AddPasswordAsync(user, password);
+            EnsureSucceeded(passwordResult, "set the configured organizer account password");
+        }
+
+        if (!await userManager.IsInRoleAsync(user, RoleNames.Organizer))
+        {
+            var addRoleResult = await userManager.AddToRoleAsync(user, RoleNames.Organizer);
+            EnsureSucceeded(addRoleResult, "assign the Organizer role");
+        }
+    }
 
     public static async Task SeedAsync(ApplicationDbContext context)
     {
@@ -137,5 +192,14 @@ public static class DbInitializer
         context.Events.AddRange(events);
 
         await context.SaveChangesAsync();
+    }
+
+    private static void EnsureSucceeded(IdentityResult result, string operation)
+    {
+        if (!result.Succeeded)
+        {
+            var errors = string.Join("; ", result.Errors.Select(error => error.Description));
+            throw new InvalidOperationException($"Could not {operation}: {errors}");
+        }
     }
 }
