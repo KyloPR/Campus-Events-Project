@@ -26,5 +26,8 @@ public class Event
 
     public string OrganizerId { get; set; } = string.Empty;
 
+    public ICollection<Registration> Registrations { get; set; } = new List<Registration>();
+
+
     public ApplicationUser Organizer { get; set; } = null!;
 }

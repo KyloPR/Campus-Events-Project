@@ -112,23 +112,43 @@ public class EventsController : Controller
         return View(viewModel);
     }
 
+    [HttpGet]
     public async Task<IActionResult> Details(int id)
     {
         var eventItem = await _context.Events
             .AsNoTracking()
-            .Include(item => item.Category)
-            .Include(item => item.Organizer)
-            .SingleOrDefaultAsync(item =>
-                item.Id == id &&
-                (item.Status == EventStatus.Published ||
-                 item.Status == EventStatus.Cancelled));
+            .Include(eventItem => eventItem.Category)
+            .Include(eventItem => eventItem.Organizer)
+            .FirstOrDefaultAsync(eventItem => eventItem.Id == id &&
+                (eventItem.Status == EventStatus.Published || eventItem.Status == EventStatus.Cancelled));
 
-        if (eventItem is null)
+        if (eventItem is null) return EventNotFound();
+
+        var currentRegistrationCount = await _context.Registrations.CountAsync(registration =>
+            registration.EventId == eventItem.Id);
+
+        var isCurrentUserRegistered = false;
+
+        if (User.Identity?.IsAuthenticated == true)
         {
-            return EventNotFound();
+            var currentUser = await _userManager.GetUserAsync(User);
+
+            if (currentUser is not null)
+            {
+                isCurrentUserRegistered = await _context.Registrations.AnyAsync(registration =>
+                    registration.EventId == eventItem.Id && registration.UserId == currentUser.Id);
+            }
         }
 
-        return View(eventItem);
+        var model = new EventDetailsViewModel
+        {
+            EventItem = eventItem,
+            CurrentRegistrationCount = currentRegistrationCount,
+            RemainingCapacity = Math.Max(0, eventItem.Capacity - currentRegistrationCount),
+            IsCurrentUserRegistered = isCurrentUserRegistered
+        };
+
+        return View(model);
     }
 
     [HttpGet]
