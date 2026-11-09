@@ -3,7 +3,12 @@
 }
 
 <div class="auth-panel">
-    <h1 class="page-title">Participant</h1>
+    <h1 class="page-title">Participant Area</h1>
     <p class="lead">Welcome, @User.Identity?.Name!</p>
-    <p>This page is protected and can only be accessed by an authenticated user.</p>
+    <p>You are authenticated and can use Participant registration features.</p>
+
+    <div class="event-actions">
+        <a asp-controller="Events" asp-action="Index" class="button-primary">Browse Events</a>
+        <a asp-controller="Registrations" asp-action="Mine" class="button-secondary">My Registrations</a>
+    </div>
 </div>

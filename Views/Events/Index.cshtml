@@ -6,6 +6,20 @@
 
 <h1>Upcoming Campus Events</h1>
 
+@if (TempData["StatusMessage"] is string statusMessage)
+{
+    <p class="status-message" role="status">
+        <strong>Success:</strong> @statusMessage
+    </p>
+}
+
+@if (TempData["ErrorMessage"] is string errorMessage)
+{
+    <p class="error-message" role="alert">
+        @errorMessage
+    </p>
+}
+
 <form asp-controller="Events"
       asp-action="Index"
       method="get"

@@ -284,18 +284,19 @@ public class EventsController : Controller
             return Challenge();
         }
 
-        var eventItem = await _context.Events
-            .FirstOrDefaultAsync(eventItem =>
-                eventItem.Id == id &&
-                eventItem.OrganizerId == organizer.Id);
+        await using var transaction = await _context.Database.BeginTransactionAsync();
+
+        var eventItem = await LoadOwnedEventForUpdateAsync(id, organizer.Id);
 
         if (eventItem is null)
         {
+            await transaction.RollbackAsync();
             return EventNotFound();
         }
 
         if (eventItem.Status == EventStatus.Cancelled)
         {
+            await transaction.RollbackAsync();
             TempData["ErrorMessage"] = "A Cancelled Event can no longer be edited.";
             return RedirectToAction(nameof(Manage));
         }
@@ -303,13 +304,28 @@ public class EventsController : Controller
         if (eventItem.Status != EventStatus.Draft &&
             eventItem.Status != EventStatus.Published)
         {
+            await transaction.RollbackAsync();
             return EventNotFound();
         }
 
         await ValidateCategoryAsync(model);
 
+        if (eventItem.Status == EventStatus.Published && model.Capacity is int proposedCapacity)
+        {
+            var currentRegistrationCount = await _context.Registrations.CountAsync(registration =>
+                registration.EventId == eventItem.Id);
+
+            if (proposedCapacity < currentRegistrationCount)
+            {
+                ModelState.AddModelError(
+                    nameof(EventInputModel.Capacity),
+                    $"Capacity cannot be lower than the current registration count ({currentRegistrationCount}).");
+            }
+        }
+
         if (!ModelState.IsValid)
         {
+            await transaction.RollbackAsync();
             await PopulateCategoryOptionsAsync(model);
             return View(model);
         }
@@ -323,6 +339,7 @@ public class EventsController : Controller
         eventItem.Capacity = model.Capacity!.Value;
 
         await _context.SaveChangesAsync();
+        await transaction.CommitAsync();
         TempData["StatusMessage"] = $"{eventItem.Title} was updated.";
         return RedirectToAction(nameof(Manage));
     }
@@ -448,26 +465,55 @@ public class EventsController : Controller
             return Challenge();
         }
 
-        var eventItem = await _context.Events
-            .FirstOrDefaultAsync(item =>
-                item.Id == id &&
-                item.OrganizerId == organizer.Id);
+        await using var transaction = await _context.Database.BeginTransactionAsync();
+
+        var eventItem = await LoadOwnedEventForUpdateAsync(id, organizer.Id);
 
         if (eventItem is null)
         {
+            await transaction.RollbackAsync();
             return EventNotFound();
         }
 
         if (eventItem.Status != EventStatus.Draft)
         {
+            await transaction.RollbackAsync();
             TempData["ErrorMessage"] = "Only a Draft Event can be permanently deleted.";
+            return RedirectToAction(nameof(Manage));
+        }
+
+        var hasCurrentRegistrations = await _context.Registrations.AnyAsync(registration =>
+            registration.EventId == eventItem.Id);
+
+        if (hasCurrentRegistrations)
+        {
+            await transaction.RollbackAsync();
+            TempData["ErrorMessage"] = "This Draft Event cannot be deleted while current Registrations exist.";
             return RedirectToAction(nameof(Manage));
         }
 
         _context.Events.Remove(eventItem);
         await _context.SaveChangesAsync();
+        await transaction.CommitAsync();
         TempData["StatusMessage"] = $"{eventItem.Title} was permanently deleted.";
         return RedirectToAction(nameof(Manage));
+    }
+
+    private Task<Event?> LoadOwnedEventForUpdateAsync(int id, string organizerId)
+    {
+        if (_context.Database.IsSqlServer())
+        {
+            return _context.Events.FromSqlInterpolated($@"
+                    SELECT *
+                    FROM [Events] WITH (UPDLOCK, HOLDLOCK)
+                    WHERE [Id] = {id}
+                      AND [OrganizerId] = {organizerId}")
+                .SingleOrDefaultAsync();
+        }
+
+        return _context.Events.SingleOrDefaultAsync(eventItem =>
+            eventItem.Id == id &&
+            eventItem.OrganizerId == organizerId);
     }
 
     private async Task PopulateCategoryOptionsAsync(EventInputModel model)

@@ -275,6 +275,232 @@ public sealed class EventLifecycleHttpTests
         Assert.Equal("/Account/Login", forbidden.Headers.Location?.AbsolutePath);
         Assert.Equal(EventStatus.Draft, await app.ReadStatusAsync(app.DraftEventId));
     }
+
+    [Fact]
+    public async Task Register_DuplicateAndCancellation_UpdateAvailabilityAndMyRegistrations()
+    {
+        await using var app = await TestApplication.CreateAsync();
+        var eventId = await app.CreateEventAsync(EventStatus.Published, TestApplication.Now.AddHours(2));
+        using var participant = app.CreateClient();
+        await app.SignInAsync(participant, TestApplication.ParticipantEmail);
+
+        var details = await participant.GetAsync($"/Events/Details/{eventId}");
+        var initialHtml = await details.Content.ReadAsStringAsync();
+        Assert.Contains("name=\"__RequestVerificationToken\"", initialHtml);
+        Assert.Matches(@"Current registrations</dt>\s*<dd>0</dd>", initialHtml);
+        Assert.Matches(@"Remaining capacity</dt>\s*<dd>40</dd>", initialHtml);
+        Assert.Contains(">Register</button>", initialHtml);
+
+        var token = TestApplication.ReadAntiforgeryToken(initialHtml);
+        var fields = new Dictionary<string, string> { ["__RequestVerificationToken"] = token };
+        var register = await participant.PostAsync(
+            $"/Registrations/Register/{eventId}",
+            new FormUrlEncodedContent(fields));
+        Assert.Equal($"/Events/Details/{eventId}", register.Headers.Location?.OriginalString);
+
+        details = await participant.GetAsync($"/Events/Details/{eventId}");
+        var registeredHtml = await details.Content.ReadAsStringAsync();
+        Assert.Contains("Registration confirmed.", registeredHtml);
+        Assert.Matches(@"Current registrations</dt>\s*<dd>1</dd>", registeredHtml);
+        Assert.Matches(@"Remaining capacity</dt>\s*<dd>39</dd>", registeredHtml);
+        Assert.Contains("You already have a current Registration", registeredHtml);
+        Assert.Equal(
+            TestApplication.Now,
+            await app.RegistrationCreatedAtAsync(TestApplication.ParticipantEmail, eventId));
+
+        token = TestApplication.ReadAntiforgeryToken(registeredHtml);
+        var duplicate = await participant.PostAsync(
+            $"/Registrations/Register/{eventId}",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token
+            }));
+        Assert.Equal($"/Events/Details/{eventId}", duplicate.Headers.Location?.OriginalString);
+        details = await participant.GetAsync($"/Events/Details/{eventId}");
+        Assert.Contains("You are already registered for this Event.", await details.Content.ReadAsStringAsync());
+        Assert.Equal(1, await app.RegistrationCountAsync(eventId));
+
+        var mine = await participant.GetAsync("/Registrations/Mine");
+        var mineHtml = await mine.Content.ReadAsStringAsync();
+        Assert.Contains("My Registrations", mineHtml);
+        Assert.Contains("Cancel My Registration", mineHtml);
+        Assert.Contains("Test Published Event", mineHtml);
+
+        var registrationId = await app.RegistrationIdAsync(
+            TestApplication.ParticipantEmail,
+            eventId);
+        token = TestApplication.ReadAntiforgeryToken(mineHtml);
+        var cancel = await participant.PostAsync(
+            $"/Registrations/Cancel/{registrationId}",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token
+            }));
+        Assert.Equal("/Registrations/Mine", cancel.Headers.Location?.OriginalString);
+
+        mine = await participant.GetAsync("/Registrations/Mine");
+        mineHtml = await mine.Content.ReadAsStringAsync();
+        Assert.Contains("Your Registration was cancelled and the place is available again.", mineHtml);
+        Assert.Contains("You do not currently have any Event Registrations.", mineHtml);
+        details = await participant.GetAsync($"/Events/Details/{eventId}");
+        Assert.Matches(@"Current registrations</dt>\s*<dd>0</dd>", await details.Content.ReadAsStringAsync());
+        Assert.Equal(0, await app.RegistrationCountAsync(eventId));
+    }
+
+    [Fact]
+    public async Task Registration_RequiresAuthenticationAndCancellationOwnership()
+    {
+        await using var app = await TestApplication.CreateAsync();
+        var eventId = await app.CreateEventAsync(EventStatus.Published, TestApplication.Now.AddHours(2));
+        var registrationId = await app.AddRegistrationAsync(TestApplication.OtherOrganizerEmail, eventId);
+        using var anonymous = app.CreateClient();
+        var anonymousPost = await anonymous.PostAsync(
+            $"/Registrations/Register/{eventId}",
+            new FormUrlEncodedContent(new Dictionary<string, string>()));
+        Assert.Equal("/Account/Login", anonymousPost.Headers.Location?.AbsolutePath);
+
+        using var participant = app.CreateClient();
+        await app.SignInAsync(participant, TestApplication.ParticipantEmail);
+        var noTokenPost = await participant.PostAsync(
+            $"/Registrations/Register/{eventId}",
+            new FormUrlEncodedContent(new Dictionary<string, string>()));
+        Assert.Equal(HttpStatusCode.BadRequest, noTokenPost.StatusCode);
+
+        var mine = await participant.GetAsync("/Registrations/Mine");
+        Assert.Contains(
+            "You do not currently have any Event Registrations.",
+            await mine.Content.ReadAsStringAsync());
+        var token = TestApplication.ReadAntiforgeryToken(await mine.Content.ReadAsStringAsync());
+        var foreignCancellation = await participant.PostAsync(
+            $"/Registrations/Cancel/{registrationId}",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token
+            }));
+
+        Assert.Equal(HttpStatusCode.NotFound, foreignCancellation.StatusCode);
+        Assert.Equal(1, await app.RegistrationCountAsync(eventId));
+    }
+
+    [Fact]
+    public async Task Registration_RefusesDraftAndCancellationAtEventStart()
+    {
+        await using var app = await TestApplication.CreateAsync();
+        var draftId = await app.CreateEventAsync(EventStatus.Draft, TestApplication.Now.AddHours(2));
+        var cancelledId = await app.CreateEventAsync(EventStatus.Cancelled, TestApplication.Now.AddHours(3));
+        var startedId = await app.CreateEventAsync(EventStatus.Published, TestApplication.Now);
+        var startedRegistrationId = await app.AddRegistrationAsync(
+            TestApplication.ParticipantEmail,
+            startedId);
+        using var participant = app.CreateClient();
+        await app.SignInAsync(participant, TestApplication.ParticipantEmail);
+
+        var details = await participant.GetAsync($"/Events/Details/{startedId}");
+        var token = TestApplication.ReadAntiforgeryToken(await details.Content.ReadAsStringAsync());
+        var unavailable = await participant.PostAsync(
+            $"/Registrations/Register/{draftId}",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token
+            }));
+        Assert.Equal("/Events", unavailable.Headers.Location?.OriginalString);
+        var catalog = await participant.GetAsync(unavailable.Headers.Location!.OriginalString);
+        Assert.Contains("Registration is unavailable for this Event.", await catalog.Content.ReadAsStringAsync());
+        Assert.Equal(0, await app.RegistrationCountAsync(draftId));
+
+        details = await participant.GetAsync($"/Events/Details/{startedId}");
+        token = TestApplication.ReadAntiforgeryToken(await details.Content.ReadAsStringAsync());
+        unavailable = await participant.PostAsync(
+            $"/Registrations/Register/{cancelledId}",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token
+            }));
+        Assert.Equal("/Events", unavailable.Headers.Location?.OriginalString);
+        Assert.Equal(0, await app.RegistrationCountAsync(cancelledId));
+
+        var mine = await participant.GetAsync("/Registrations/Mine");
+        token = TestApplication.ReadAntiforgeryToken(await mine.Content.ReadAsStringAsync());
+        var cancellation = await participant.PostAsync(
+            $"/Registrations/Cancel/{startedRegistrationId}",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token
+            }));
+        Assert.Equal("/Registrations/Mine", cancellation.Headers.Location?.OriginalString);
+        mine = await participant.GetAsync("/Registrations/Mine");
+        Assert.Contains("A Registration can be cancelled only before the Event begins.",
+            await mine.Content.ReadAsStringAsync());
+        Assert.Equal(1, await app.RegistrationCountAsync(startedId));
+    }
+
+    [Fact]
+    public async Task Registration_WhenCapacityIsFullDoesNotPersistAnotherRow()
+    {
+        await using var app = await TestApplication.CreateAsync();
+        var eventId = await app.CreateEventAsync(EventStatus.Published, TestApplication.Now.AddHours(2));
+        await app.SetCapacityAsync(eventId, 1);
+        await app.AddRegistrationAsync(TestApplication.OtherOrganizerEmail, eventId);
+        using var participant = app.CreateClient();
+        await app.SignInAsync(participant, TestApplication.ParticipantEmail);
+
+        var details = await participant.GetAsync($"/Events/Details/{eventId}");
+        var html = await details.Content.ReadAsStringAsync();
+        Assert.Matches(@"Remaining capacity</dt>\s*<dd>0</dd>", html);
+        var token = TestApplication.ReadAntiforgeryToken(html);
+        var post = await participant.PostAsync(
+            $"/Registrations/Register/{eventId}",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token
+            }));
+
+        Assert.Equal($"/Events/Details/{eventId}", post.Headers.Location?.OriginalString);
+        details = await participant.GetAsync($"/Events/Details/{eventId}");
+        Assert.Contains("No places are currently available.", await details.Content.ReadAsStringAsync());
+        Assert.Equal(1, await app.RegistrationCountAsync(eventId));
+    }
+
+    [Fact]
+    public async Task OrganizerCannotLowerCapacityBelowCurrentRegistrationsOrDeleteRegisteredDraft()
+    {
+        await using var app = await TestApplication.CreateAsync();
+        var publishedId = await app.CreateEventAsync(EventStatus.Published, TestApplication.Now.AddHours(2));
+        var draftId = await app.CreateEventAsync(EventStatus.Draft, TestApplication.Now.AddHours(3));
+        await app.AddRegistrationAsync(TestApplication.ParticipantEmail, publishedId);
+        await app.AddRegistrationAsync(TestApplication.OtherOrganizerEmail, publishedId);
+        await app.AddRegistrationAsync(TestApplication.ParticipantEmail, draftId);
+        var beforeEdit = TestApplication.EventFields(await app.ReadEventAsync(publishedId));
+
+        using var organizer = app.CreateClient();
+        await app.SignInAsync(organizer, TestApplication.OrganizerEmail);
+        var edit = await app.SubmitFormAsync(
+            organizer,
+            $"/Events/Edit/{publishedId}",
+            new Dictionary<string, string>
+            {
+                ["Title"] = "Test Published Event",
+                ["Description"] = "A test event",
+                ["CategoryId"] = app.CategoryId.ToString(),
+                ["Location"] = "Engineering Hall",
+                ["StartDateTime"] = TestApplication.Now.AddHours(2).ToString("yyyy-MM-ddTHH:mm"),
+                ["EndDateTime"] = TestApplication.Now.AddHours(4).ToString("yyyy-MM-ddTHH:mm"),
+                ["Capacity"] = "1"
+            });
+
+        Assert.Equal(HttpStatusCode.OK, edit.StatusCode);
+        Assert.Contains("Capacity cannot be lower than the current registration count (2)",
+            await edit.Content.ReadAsStringAsync());
+        Assert.Equal(beforeEdit, TestApplication.EventFields(await app.ReadEventAsync(publishedId)));
+
+        var delete = await app.CommandAsync(organizer, $"/Events/DeleteConfirmed/{draftId}");
+        Assert.Equal("/Events/Manage", delete.Headers.Location?.OriginalString);
+        var manage = await organizer.GetAsync("/Events/Manage");
+        Assert.Contains("This Draft Event cannot be deleted while current Registrations exist.",
+            await manage.Content.ReadAsStringAsync());
+        Assert.True(await app.EventExistsAsync(draftId));
+        Assert.Equal(1, await app.RegistrationCountAsync(draftId));
+    }
 }
 
 internal sealed class TestApplication : IAsyncDisposable
@@ -396,6 +622,61 @@ internal sealed class TestApplication : IAsyncDisposable
             ownedByOtherOrganizer ? OtherOrganizerId : OrganizerId,
             status,
             start);
+    }
+
+    public async Task<int> AddRegistrationAsync(string email, int eventId)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var userId = await database.Users
+            .Where(user => user.Email == email)
+            .Select(user => user.Id)
+            .SingleAsync();
+        var registration = new Registration
+        {
+            UserId = userId,
+            EventId = eventId,
+            CreatedAt = Now
+        };
+        database.Registrations.Add(registration);
+        await database.SaveChangesAsync();
+        return registration.Id;
+    }
+
+    public async Task<int> RegistrationIdAsync(string email, int eventId)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        return await database.Registrations
+            .Where(registration => registration.EventId == eventId && registration.User.Email == email)
+            .Select(registration => registration.Id)
+            .SingleAsync();
+    }
+
+    public async Task<int> RegistrationCountAsync(int eventId)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        return await database.Registrations.CountAsync(registration => registration.EventId == eventId);
+    }
+
+    public async Task<DateTime> RegistrationCreatedAtAsync(string email, int eventId)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        return await database.Registrations
+            .Where(registration => registration.EventId == eventId && registration.User.Email == email)
+            .Select(registration => registration.CreatedAt)
+            .SingleAsync();
+    }
+
+    public async Task SetCapacityAsync(int eventId, int capacity)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var eventItem = await database.Events.SingleAsync(item => item.Id == eventId);
+        eventItem.Capacity = capacity;
+        await database.SaveChangesAsync();
     }
 
     public async Task<EventStatus> ReadStatusAsync(int id) =>

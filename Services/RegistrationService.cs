@@ -29,10 +29,12 @@ public class RegistrationService
 	{
 		await using var transaction = await _context.Database.BeginTransactionAsync();
 
-		var eventItem = await _context.Events.FromSqlInterpolated($@"
-				SELECT *
-				FROM [Events] WITH (UPDLOCK, HOLDLOCK)
-				WHERE [Id] = {eventId}").SingleOrDefaultAsync();
+		var eventItem = _context.Database.IsSqlServer()
+			? await _context.Events.FromSqlInterpolated($@"
+					SELECT *
+					FROM [Events] WITH (UPDLOCK, HOLDLOCK)
+					WHERE [Id] = {eventId}").SingleOrDefaultAsync()
+			: await _context.Events.SingleOrDefaultAsync(item => item.Id == eventId);
 
 		if (eventItem is null)
 		{

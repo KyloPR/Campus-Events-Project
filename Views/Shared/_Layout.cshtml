@@ -37,6 +37,9 @@
                             <li class="nav-item">
                                 <a class="nav-link text-dark" asp-controller="Participant" asp-action="Index">Participant</a>
                             </li>
+                            <li class="nav-item">
+                                <a class="nav-link text-dark" asp-controller="Registrations" asp-action="Mine">My Registrations</a>
+                            </li>
                             @if (User.IsInRole(RoleNames.Organizer))
                             {
                                 <li class="nav-item">
