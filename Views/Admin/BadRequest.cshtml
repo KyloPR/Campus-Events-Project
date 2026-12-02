@@ -1,0 +1,12 @@
+@model CampusEvents.ViewModels.ErrorPageViewModel
+
+@{
+    ViewData["Title"] = Model.Title;
+}
+
+<h1>@Model.Title</h1>
+<p class="error-message" role="alert">@Model.Message</p>
+@if (!string.IsNullOrWhiteSpace(Model.ReturnUrl))
+{
+    <p><a href="@Model.ReturnUrl">@Model.ReturnLabel</a></p>
+}

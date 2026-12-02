@@ -46,6 +46,12 @@
                                     <a class="nav-link text-dark" asp-controller="Events" asp-action="Manage">Organizer Events</a>
                                 </li>
                             }
+                            @if (User.IsInRole(RoleNames.Administrator))
+                            {
+                                <li class="nav-item">
+                                    <a class="nav-link text-dark" asp-controller="Admin" asp-action="Index">Administration</a>
+                                </li>
+                            }
                             <li class="nav-item nav-user">
                                 <span class="nav-link text-dark mb-0">Hello, @User.Identity.Name</span>
                             </li>

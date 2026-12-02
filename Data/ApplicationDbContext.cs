@@ -6,6 +6,8 @@ namespace CampusEvents.Data;
 
 public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
 {
+    public const string CategoryNameCollation = "SQL_Latin1_General_CP1_CI_AS";
+
     public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
         : base(options)
     {
@@ -33,7 +35,15 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
         modelBuilder.Entity<Category>(entity =>
         {
             entity.Property(category => category.Name)
-                .IsRequired();
+                .IsRequired()
+                .HasMaxLength(100);
+
+            if (Database.IsSqlServer())
+            {
+                entity.Property(category => category.Name).UseCollation(CategoryNameCollation);
+            }
+
+            entity.HasIndex(category => category.Name).IsUnique();
         });
 
         modelBuilder.Entity<Event>(entity =>
