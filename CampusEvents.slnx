@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="CampusEvents.csproj" />
+  <Project Path="CampusEvents.Tests/CampusEvents.Tests.csproj" />
+</Solution>
