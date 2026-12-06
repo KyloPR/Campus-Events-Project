@@ -501,6 +501,186 @@ public sealed class EventLifecycleHttpTests
         Assert.True(await app.EventExistsAsync(draftId));
         Assert.Equal(1, await app.RegistrationCountAsync(draftId));
     }
+
+    [Fact]
+    public async Task OrganizerRegistrationsRequireOwnershipAndAllowDualRoleAccess()
+    {
+        await using var app = await TestApplication.CreateAsync();
+        var ownedEventId = await app.CreateEventAsync(EventStatus.Published, TestApplication.Now.AddHours(2));
+        var foreignEventId = await app.CreateEventAsync(
+            EventStatus.Published,
+            TestApplication.Now.AddHours(3),
+            ownedByOtherOrganizer: true);
+        await app.AddRegistrationAsync(TestApplication.ParticipantEmail, ownedEventId);
+
+        using var organizer = app.CreateClient();
+        await app.SignInAsync(organizer, TestApplication.OrganizerEmail);
+
+        var owned = await organizer.GetAsync($"/Events/Registrations/{ownedEventId}");
+        Assert.Equal(HttpStatusCode.OK, owned.StatusCode);
+        var ownedHtml = await owned.Content.ReadAsStringAsync();
+        Assert.Contains("participant@example.test", ownedHtml);
+        Assert.Matches(@"Current registrations</dt>\s*<dd>1</dd>", ownedHtml);
+
+        var foreign = await organizer.GetAsync($"/Events/Registrations/{foreignEventId}");
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+
+        await app.AddToRoleAsync(TestApplication.OrganizerEmail, RoleNames.Administrator);
+        using var dualRole = app.CreateClient();
+        await app.SignInAsync(dualRole, TestApplication.OrganizerEmail);
+
+        var dualRoleView = await dualRole.GetAsync($"/Events/Registrations/{foreignEventId}");
+        Assert.Equal(HttpStatusCode.OK, dualRoleView.StatusCode);
+    }
+
+    [Fact]
+    public async Task AdministratorOversightRejectsInvalidPagesAndCancelsOnlyEligibleEvents()
+    {
+        await using var app = await TestApplication.CreateAsync();
+        await app.AddToRoleAsync(TestApplication.ParticipantEmail, RoleNames.Administrator);
+
+        for (var index = 0; index < 12; index++)
+        {
+            await app.CreateEventAsync(EventStatus.Published, TestApplication.Now.AddHours(index + 2));
+        }
+
+        using var administrator = app.CreateClient();
+        await app.SignInAsync(administrator, TestApplication.ParticipantEmail);
+
+        var list = await administrator.GetAsync("/Admin/Events?page=1&pageSize=25");
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        Assert.Contains("Showing", await list.Content.ReadAsStringAsync());
+
+        var invalidSize = await administrator.GetAsync("/Admin/Events?pageSize=15");
+        Assert.Equal(HttpStatusCode.BadRequest, invalidSize.StatusCode);
+
+        var publishedId = await app.CreateEventAsync(EventStatus.Published, TestApplication.Now.AddHours(5));
+        var before = await app.ReadEventAsync(publishedId);
+        var listHtml = await (await administrator.GetAsync("/Admin/Events?pageSize=10")).Content.ReadAsStringAsync();
+        var token = TestApplication.ReadAntiforgeryToken(listHtml);
+
+        var cancel = await administrator.PostAsync(
+            $"/Admin/CancelEvent/{publishedId}?page=1&pageSize=10",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token
+            }));
+        Assert.Equal("/Admin/Events?page=1&pageSize=10", cancel.Headers.Location?.OriginalString);
+
+        var cancelled = await app.ReadEventAsync(publishedId);
+        Assert.Equal(EventStatus.Cancelled, cancelled.Status);
+        Assert.Equal(before.OrganizerId, cancelled.OrganizerId);
+
+        var draftId = await app.CreateEventAsync(EventStatus.Draft, TestApplication.Now.AddHours(6));
+        var refusal = await administrator.PostAsync(
+            $"/Admin/CancelEvent/{draftId}?page=1&pageSize=10",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token
+            }));
+        Assert.NotNull(refusal.Headers.Location);
+        Assert.Equal(EventStatus.Draft, await app.ReadStatusAsync(draftId));
+
+        using var ordinary = app.CreateClient();
+        await app.SignInAsync(ordinary, TestApplication.OtherOrganizerEmail);
+        Assert.Equal(HttpStatusCode.Redirect, (await ordinary.GetAsync("/Admin/Events")).StatusCode);
+    }
+
+    [Fact]
+    public async Task AdministratorCanGrantAndRemoveOnlyOrganizerMembership()
+    {
+        await using var app = await TestApplication.CreateAsync();
+        await app.AddToRoleAsync(TestApplication.ParticipantEmail, RoleNames.Administrator);
+
+        using var administrator = app.CreateClient();
+        await app.SignInAsync(administrator, TestApplication.ParticipantEmail);
+
+        var index = await administrator.GetAsync("/AdminUsers");
+        var indexHtml = await index.Content.ReadAsStringAsync();
+        var token = TestApplication.ReadAntiforgeryToken(indexHtml);
+        var participantId = await app.GetUserIdAsync(TestApplication.ParticipantEmail);
+
+        var grant = await administrator.PostAsync(
+            $"/AdminUsers/GrantOrganizer/{participantId}",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token
+            }));
+        Assert.Equal("/AdminUsers", grant.Headers.Location?.OriginalString);
+        Assert.True(await app.IsInRoleAsync(TestApplication.ParticipantEmail, RoleNames.Organizer));
+
+        var refresh = await administrator.GetAsync("/AdminUsers");
+        token = TestApplication.ReadAntiforgeryToken(await refresh.Content.ReadAsStringAsync());
+        var remove = await administrator.PostAsync(
+            $"/AdminUsers/RemoveOrganizer/{participantId}",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token
+            }));
+        Assert.Equal("/AdminUsers", remove.Headers.Location?.OriginalString);
+        Assert.False(await app.IsInRoleAsync(TestApplication.ParticipantEmail, RoleNames.Organizer));
+    }
+
+    [Fact]
+    public async Task CategoriesRejectDuplicateNamesAndGuardReferencedDeletion()
+    {
+        await using var app = await TestApplication.CreateAsync();
+        await app.AddToRoleAsync(TestApplication.ParticipantEmail, RoleNames.Administrator);
+
+        using var administrator = app.CreateClient();
+        await app.SignInAsync(administrator, TestApplication.ParticipantEmail);
+
+        var create = await administrator.GetAsync("/AdminCategories/Create");
+        var token = TestApplication.ReadAntiforgeryToken(await create.Content.ReadAsStringAsync());
+        var duplicate = await administrator.PostAsync(
+            "/AdminCategories/Create",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token,
+                ["Name"] = "engineering"
+            }));
+        Assert.Equal(HttpStatusCode.OK, duplicate.StatusCode);
+        Assert.Contains("A Category with this name already exists", await duplicate.Content.ReadAsStringAsync());
+
+        token = TestApplication.ReadAntiforgeryToken(
+            await (await administrator.GetAsync("/AdminCategories/Create")).Content.ReadAsStringAsync());
+        var created = await administrator.PostAsync(
+            "/AdminCategories/Create",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token,
+                ["Name"] = "Arts"
+            }));
+        Assert.Equal("/AdminCategories", created.Headers.Location?.OriginalString);
+
+        var artsId = await app.GetCategoryIdAsync("Arts");
+
+        var inUseConfirmation = await administrator.GetAsync($"/AdminCategories/Delete/{app.CategoryId}");
+        Assert.Equal(HttpStatusCode.OK, inUseConfirmation.StatusCode);
+        Assert.Contains("cannot be deleted", await inUseConfirmation.Content.ReadAsStringAsync());
+
+        var inUseDeleteToken = TestApplication.ReadAntiforgeryToken(
+            await (await administrator.GetAsync("/AdminCategories/Create")).Content.ReadAsStringAsync());
+        var deleteInUse = await administrator.PostAsync(
+            $"/AdminCategories/DeleteConfirmed/{app.CategoryId}",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = inUseDeleteToken
+            }));
+        Assert.Equal("/AdminCategories", deleteInUse.Headers.Location?.OriginalString);
+        Assert.True(await app.CategoryExistsAsync(app.CategoryId));
+
+        var unusedConfirmation = await administrator.GetAsync($"/AdminCategories/Delete/{artsId}");
+        var unusedToken = TestApplication.ReadAntiforgeryToken(await unusedConfirmation.Content.ReadAsStringAsync());
+        var deleteUnused = await administrator.PostAsync(
+            $"/AdminCategories/DeleteConfirmed/{artsId}",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = unusedToken
+            }));
+        Assert.Equal("/AdminCategories", deleteUnused.Headers.Location?.OriginalString);
+        Assert.False(await app.CategoryExistsAsync(artsId));
+    }
 }
 
 internal sealed class TestApplication : IAsyncDisposable
@@ -561,6 +741,7 @@ internal sealed class TestApplication : IAsyncDisposable
 
         var roleManager = services.GetRequiredService<RoleManager<IdentityRole>>();
         await roleManager.CreateAsync(new IdentityRole(RoleNames.Organizer));
+        await roleManager.CreateAsync(new IdentityRole(RoleNames.Administrator));
 
         var userManager = services.GetRequiredService<UserManager<ApplicationUser>>();
         var organizer = await CreateUserAsync(userManager, OrganizerEmail);
@@ -668,6 +849,55 @@ internal sealed class TestApplication : IAsyncDisposable
             .Where(registration => registration.EventId == eventId && registration.User.Email == email)
             .Select(registration => registration.CreatedAt)
             .SingleAsync();
+    }
+
+    public async Task AddToRoleAsync(string email, string roleName)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var user = await userManager.FindByEmailAsync(email)
+            ?? throw new InvalidOperationException($"User {email} was not found.");
+        var result = await userManager.AddToRoleAsync(user, roleName);
+        if (!result.Succeeded)
+        {
+            throw new InvalidOperationException(string.Join(", ", result.Errors.Select(error => error.Description)));
+        }
+    }
+
+    public async Task<bool> IsInRoleAsync(string email, string roleName)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var user = await userManager.FindByEmailAsync(email)
+            ?? throw new InvalidOperationException($"User {email} was not found.");
+        return await userManager.IsInRoleAsync(user, roleName);
+    }
+
+    public async Task<string> GetUserIdAsync(string email)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        return await database.Users
+            .Where(user => user.Email == email)
+            .Select(user => user.Id)
+            .SingleAsync();
+    }
+
+    public async Task<int> GetCategoryIdAsync(string name)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        return await database.Categories
+            .Where(category => category.Name == name)
+            .Select(category => category.Id)
+            .SingleAsync();
+    }
+
+    public async Task<bool> CategoryExistsAsync(int id)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        return await database.Categories.AnyAsync(category => category.Id == id);
     }
 
     public async Task SetCapacityAsync(int eventId, int capacity)
