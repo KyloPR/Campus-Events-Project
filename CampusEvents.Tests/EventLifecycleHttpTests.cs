@@ -681,6 +681,58 @@ public sealed class EventLifecycleHttpTests
         Assert.Equal("/AdminCategories", deleteUnused.Headers.Location?.OriginalString);
         Assert.False(await app.CategoryExistsAsync(artsId));
     }
+
+    [Fact]
+    public async Task AccountLoginPostsReturn429AfterFixedWindowLimit()
+    {
+        await using var app = await TestApplication.CreateAsync();
+        using var client = app.CreateClient();
+
+        var login = await client.GetAsync("/Account/Login");
+        var token = TestApplication.ReadAntiforgeryToken(await login.Content.ReadAsStringAsync());
+
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var allowed = await client.PostAsync(
+                "/Account/Login",
+                new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["__RequestVerificationToken"] = token,
+                    ["Email"] = "nobody@example.test",
+                    ["Password"] = "not-a-real-password",
+                    ["RememberMe"] = "false"
+                }));
+            Assert.NotEqual(HttpStatusCode.TooManyRequests, allowed.StatusCode);
+        }
+
+        var rejected = await client.PostAsync(
+            "/Account/Login",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token,
+                ["Email"] = "nobody@example.test",
+                ["Password"] = "not-a-real-password",
+                ["RememberMe"] = "false"
+            }));
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, rejected.StatusCode);
+        Assert.Contains("Retry-After", rejected.Headers.ToString());
+        Assert.Contains("Too many attempts", await rejected.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task DirectErrorRouteReturnsGenericHttp500()
+    {
+        await using var app = await TestApplication.CreateAsync();
+        using var client = app.CreateClient();
+
+        var response = await client.GetAsync("/Home/Error");
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("Something went wrong", html);
+        Assert.DoesNotContain("exception", html, StringComparison.OrdinalIgnoreCase);
+    }
 }
 
 internal sealed class TestApplication : IAsyncDisposable
