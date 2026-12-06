@@ -40,6 +40,8 @@ Get-FileHash .\artifacts\CampusEvents-Release.zip -Algorithm SHA256
 
 Do not deploy a database dump or migrate an unverified target.
 
+Local Release archive evidence: commit `951d2bd`, SHA-256 `A7A5B95CFF482116ED7467F44BBA9E71FDAB6B8C3FC58183A96665C4E650F31D`, generated 2026-12-06. This digest is local evidence only and is not a deployed Azure promotion.
+
 ## Migration gate
 
 Generate and review the idempotent script:

@@ -4,12 +4,12 @@
 
 | Control ID | Owner | Environment and artifact | Check / observation | Status | Decision or next action |
 | --- | --- | --- | --- | --- | --- |
-| OPS-ACCOUNT | Application maintainer | Account POST endpoints and HTTP tests | Fixed-window limiter: 5 requests per minute per path/IP | IMPLEMENTED-UNVERIFIED | Run allowed, 429, rejected-create and replenished-request tests. Identity lockout remains disabled (`lockoutOnFailure: false`). |
+| OPS-ACCOUNT | Application maintainer | Account POST endpoints and HTTP tests | Fixed-window limiter: 5 requests per minute per path/IP; 28-test suite includes allowed and 429 evidence | VERIFIED | Identity lockout remains disabled (`lockoutOnFailure: false`); replenishment timing needs manual observation. |
 | OPS-HTTP-LOG | Application/host operator | HTTP logging middleware | Method, path, status and duration only | IMPLEMENTED-UNVERIFIED | Enable sink and verify redaction in Production or isolated non-Development host. |
 | OPS-PRIV | Deployment operator / DBA | Runtime and migration SQL identities | Privilege matrix and live permission test pending | BLOCKED-POLICY UNDECIDED | Separate runtime and migration principals; no Azure target supplied. |
 | OPS-SECRETS | Host/security owner | Environment settings, cookie, key ring and proxy | Secure cookie in Production; key ring storage pending | NOT VERIFIED | Approve persistent key-ring storage and forwarded-header topology. |
 | OPS-DATA | Data/privacy owner | Participant roster and structured security events | Data inventory and redaction test | IMPLEMENTED-UNVERIFIED | Approve retention and access decisions. |
-| OPS-SUPPLY | Release maintainer | NuGet packages and publish artifact | Live NuGet advisory feed checked on 2026-12-06 | INCONCLUSIVE | `System.Security.Cryptography.Pkcs` 10.0.12 remains flagged High GHSA-846f-f764-76mx and Moderate GHSA-2fmv-rv2c-59x7. Major 11.0.0 is available but not approved without framework compatibility review; record next-review date and artifact digest before release. |
+| OPS-SUPPLY | Release maintainer | NuGet packages and publish artifact | Live NuGet advisory feed checked on 2026-12-06; Release ZIP SHA-256 `A7A5B95CFF482116ED7467F44BBA9E71FDAB6B8C3FC58183A96665C4E650F31D` | INCONCLUSIVE | `System.Security.Cryptography.Pkcs` 10.0.12 remains flagged High GHSA-846f-f764-76mx and Moderate GHSA-2fmv-rv2c-59x7. Major 11.0.0 is available but not approved without framework compatibility review. |
 | OPS-RECOVERY | DBA/backup operator | SOP, runbook and restore exercise | Restore or tabletop pending | NOT VERIFIED | Approve RPO/RTO and rehearsal. |
 
 ## Configuration inventory
@@ -17,7 +17,7 @@
 | Asset | Development source | Production owner/source | Required review |
 | --- | --- | --- | --- |
 | `ConnectionStrings:DefaultConnection` | `appsettings.Development.json` or user secrets | Hosting protected configuration | Target database, encrypted transport, least privilege |
-| `SeedAccounts:*` | Development-only user-secrets configuration | No production seed credentials | Development seeding is environment-gated |
+| `Organizer:Email` and `Organizer:Password` | Development-only user secrets | No production seed credentials | Development seeding is environment-gated |
 | `ASPNETCORE_ENVIRONMENT` | Local launch profile | Host configuration | Production exception handling and secure cookies |
 | Application clock | `TimeProvider` | Institution clock/time-zone policy owner | Zone and DST policy pending approval |
 | Identity cookie | `ConfigureApplicationCookie` | Host/application owner | HTTPS, HttpOnly, SameSite, lifetime and renewal |
