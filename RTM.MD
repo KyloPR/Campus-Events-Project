@@ -61,8 +61,8 @@
 
 - CI workflow: `.github/workflows/cems-ci.yml`
 - CD workflow: `.github/workflows/cems-deploy-azure.yml`
-- CI run (PR #1): <PEGAR URL DEL RUN DE CEMS CI>
-- CD run #2: <PEGAR URL DEL RUN DE CEMS AZURE DEPLOY #2>
+- CI run (PR #1): https://github.com/KyloPR/Campus-Events-Project/actions/runs/48660048344
+- CD run #2: https://github.com/KyloPR/Campus-Events-Project/actions/runs/48664152980
 - Authentication: OpenID Connect, user-assigned identity `cems-github-deployer`, federated credentials trusted only for `main` of this repository
 - Live deployed URL: https://campus-events-michael-fqayd9f6aegxcjhx.westus2-01.azurewebsites.net/Events
 
