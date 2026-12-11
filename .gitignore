@@ -484,3 +484,7 @@ $RECYCLE.BIN/
 webapp_logs/
 webapp_logs.zip
 artifacts/
+
+LogFiles/
+deployments/
+webapp_logs/
