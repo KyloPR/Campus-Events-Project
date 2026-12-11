@@ -1,0 +1,3 @@
+<step title="Begin HttpPost https://campus-events-michael-fqayd9f6aegxcjhx.scm.westus2-01.azurewebsites.net/api/app/restart, x-ms-request-id: 61d26440-f418-11f1-974c-d287cd9b3173" date="2026-12-09T21:35:19.077" instance="92ca53" >
+  <step title="Cleanup Xml Logs" date="2026-12-09T21:35:19.077" /><!-- duration: 16ms -->
+</step><!-- duration: 16ms -->
